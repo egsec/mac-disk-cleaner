@@ -94,7 +94,7 @@ struct SettingsView: View {
                         Button(t("Kaldır", "Remove")) { model.projectFolders.removeAll { $0 == folder } }
                     }
                 }
-                Button(t("Klasör ekle…", "Add folder…")) { model.addProjectFolder() }.disabled(model.isSweeping)
+                Button(t("Klasör ekle…", "Add folder…")) { model.addProjectFolder() }.disabled(model.isSweeping || model.isTrashing)
                 Stepper(t("\(days) gündür dokunulmamış", "Untouched for \(days) days"), value: $days, in: 7...365, step: 1)
             } header: {
                 Text(t("Atıl projeler", "Dormant projects"))
@@ -139,11 +139,12 @@ struct SettingsView: View {
 
 struct BigFoldersView: View {
     @Environment(AppModel.self) private var model
+    @State private var isConfirming = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(t("En çok büyüyen klasörler ve Gust'ın temizlemediği, 100 MB ve üzeri klasörler. Buradan hiçbir şey silinmez.",
-                   "Folders that grew most, and folders of 100 MB or more that Gust does not clear. Nothing is deleted from here."))
+            Text(t("En çok büyüyen klasörler ve Gust'ın temizlemediği, 100 MB ve üzeri klasörler. Seçtiklerin Çöp Sepeti'ne taşınır.",
+                   "Folders that grew most, and folders of 100 MB or more that Gust does not clear. The ones you tick go to the Trash."))
                 .foregroundStyle(.secondary).padding()
             Divider()
             if let folders = model.bigFolders {
@@ -168,6 +169,8 @@ struct BigFoldersView: View {
                         if folders.isEmpty { Text(t("Büyük klasör yok", "No big folders")).foregroundStyle(.secondary) }
                     }
                 }
+                Divider()
+                footer
             } else {
                 ProgressView(t("Klasörler ölçülüyor…", "Measuring folders…")).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -176,13 +179,71 @@ struct BigFoldersView: View {
         .task { await model.scanBigFolders() }
     }
 
+    private var footer: some View {
+        HStack {
+            if model.isTrashing {
+                ProgressView().controlSize(.small)
+                Text(t("Taşınıyor…", "Moving…")).foregroundStyle(.secondary)
+            } else if let outcome = model.trashOutcome {
+                Text(summary(outcome)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !outcome.moved.isEmpty {
+                    Button(t("Çöp Sepeti'ni aç", "Open Trash")) {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/.Trash"))
+                    }
+                }
+            }
+            Spacer()
+            Button(model.selectedFolders.isEmpty ? t("Çöp Sepeti'ne taşı…", "Move to Trash…")
+                   : t("Çöp Sepeti'ne taşı (\(formatBytes(model.selectedFolderBytes)))…",
+                       "Move to Trash (\(formatBytes(model.selectedFolderBytes)))…")) { isConfirming = true }
+                .disabled(model.selectedFolders.isEmpty || model.isTrashing || model.isSweeping)
+        }
+        .padding()
+        .confirmationDialog(t("\(model.selectedFolders.count) klasör Çöp Sepeti'ne taşınsın mı?",
+                              "Move \(model.selectedFolders.count) folder(s) to the Trash?"), isPresented: $isConfirming) {
+            Button(t("Çöp Sepeti'ne taşı", "Move to Trash"), role: .destructive) { model.trashSelectedFolders() }
+            Button(t("Vazgeç", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(names(model.selectedFolders.sorted()) + "\n\n"
+                 + t("Bu klasörlerde uygulama ayarları ve verileri olabilir. Alan, Çöp Sepeti'ni boşaltınca açılır.",
+                     "These folders may hold app settings and data. The space is freed once you empty the Trash."))
+        }
+    }
+
+    private func names(_ paths: [String]) -> String {
+        paths.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n")
+    }
+
+    private func summary(_ outcome: TrashOutcome) -> String {
+        func list(_ paths: [String]) -> String { paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ") }
+        var parts: [String] = []
+        if !outcome.moved.isEmpty {
+            parts.append(t("\(formatBytes(outcome.bytes)) taşındı. Alan, Çöp Sepeti'ni boşaltınca açılır.",
+                           "\(formatBytes(outcome.bytes)) moved. The space is freed once you empty the Trash."))
+        }
+        if !outcome.inUse.isEmpty {
+            parts.append(t("Kullanımda, önce uygulamasını kapat: \(list(outcome.inUse)).", "In use, quit the app first: \(list(outcome.inUse))."))
+        }
+        if !outcome.failed.isEmpty { parts.append(t("Taşınamadı: \(list(outcome.failed)).", "Could not be moved: \(list(outcome.failed)).")) }
+        return parts.joined(separator: " ")
+    }
+
     private var growthTitle: String {
         guard let growth = model.growth else { return t("En çok büyüyenler", "Grew most") }
         return t("Son \(growth.days) günde en çok büyüyenler", "Grew most in the last \(growth.days) days")
     }
 
     private func row(_ path: String, hint: String?, size: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
+        let canTrash = model.trashableFolders.contains(path)
+        return HStack(alignment: .firstTextBaseline) {
+            Toggle(isOn: Binding(get: { model.selectedFolders.contains(path) }, set: { on in
+                if on { model.selectedFolders.insert(path) } else { model.selectedFolders.remove(path) }
+            })) { EmptyView() }
+            .toggleStyle(.checkbox).labelsHidden().disabled(!canTrash || model.isTrashing)
+            .help(canTrash ? t("Çöp Sepeti'ne taşımak için seç", "Select to move to the Trash")
+                  : t("Buradan taşınamaz: korunuyor veya ana listeden temizleniyor.",
+                      "Cannot be moved from here: it is protected, or the main list clears it."))
+            .accessibilityLabel((path as NSString).lastPathComponent)
             VStack(alignment: .leading, spacing: 2) {
                 Text((path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
                 if let hint { Text(hint).font(.caption).foregroundStyle(.secondary) }

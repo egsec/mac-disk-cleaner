@@ -53,6 +53,16 @@ struct RunningThings: Sendable {
 
     func mentions(_ text: String) -> Bool { commandLines.contains { $0.contains(text) } }
 
+    /// True if a command line names the folder or something in it. Interpreters close a script once it is
+    /// loaded, so a running server may have no open file in its own folder.
+    func names(folder: String) -> Bool {
+        let folder = folder.lowercased()
+        return commandLines.contains { line in
+            let line = line.lowercased()
+            return line.hasSuffix(folder) || ["/", " ", ":", ",", "\"", "'"].contains { line.contains(folder + $0) }
+        }
+    }
+
     /// The first thing that has to finish before the item can be cleaned.
     func blocker(for item: CleanupItem) -> String? {
         if let app = item.blockingApps.first(where: { bundleIDs.contains($0.bundleID) }) { return app.name }

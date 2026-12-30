@@ -14,9 +14,11 @@ Gust, geliştiriciler için bir macOS menü çubuğu uygulaması. Ne kadar boş 
 
 ## Kurulum
 
-macOS 15 veya üzeri ve Swift 6 (Xcode 16 veya üzeri) gerekir. Hazır bir indirme henüz yok, depoyu indirip kendin derlersin:
+macOS 15 veya üzeri ve Swift 6 (Xcode 16 veya üzeri) gerekir. Hazır bir indirme henüz yok, kaynaktan kendin derlersin:
 
 ```bash
+git clone https://github.com/egsec/mac-disk-cleaner.git
+cd mac-disk-cleaner
 ./build.sh
 open dist/Gust.app
 ```
@@ -45,7 +47,7 @@ Araçların yeniden indirdiği veya oluşturduğu önbellekler işaretli gelir. 
 ## Güvenlik
 
 > [!WARNING]
-> Gust dosyaları kalıcı olarak siler, Çöp Sepeti'ne göndermez.
+> Gust dosyaları kalıcı olarak siler, Çöp Sepeti'ne göndermez. Yalnızca büyük klasörler penceresinde seçtiklerin Çöp Sepeti'ne gider.
 
 - Onaylamadan hiçbir şey silinmez. Tek istisna haftalık temizliktir; kapalı gelir ve yalnızca işaretli önbellekleri kapsar.
 - Gust bir klasörü silmeden önce yolunu `PathGuard` ile denetler. Anahtar zinciri, `.ssh`, posta, iCloud ve AI araçlarının ayarları reddedilir, sembolik bağlantılar izlenmez.
@@ -53,6 +55,7 @@ Araçların yeniden indirdiği veya oluşturduğu önbellekler işaretli gelir. 
 - Kullanımda olan öğe atlanır. Bu denetim silmeden hemen önce tekrarlanır.
 - Commit edilmemiş değişiklik, push'lanmamış commit, yalnızca orada bulunan bir dosya, kilit, içinde çalışan bir işlem veya son 3 günde kullanım varsa worktree'ye dokunulmaz. Kalanlar `--force` olmadan `git worktree remove` ile kaldırılır.
 - Projelerde yalnızca bilinen derleme klasörleri silinir. Yanında `package.json` gibi bir proje dosyası olmalı ve klasör git tarafından izlenmemelidir.
+- Büyük klasörler penceresindeki klasörlerde uygulama verisi olabilir. Bu yüzden Çöp Sepeti'ne taşınırlar, alan da sepeti boşaltınca açılır. Kullanımdaki klasörler atlanır. Proje klasörlerini, başka bir aracın yönettiklerini ve Gust'ın tanıdığı kimlik bilgisi ve AI aracı klasörlerini seçemezsin. Ev klasöründeki diğer gizli klasörlerin çoğu da kapalıdır; kısa bir liste ve `.cache` içindekiler seçilebilir. Gust `Library/Application Support` içindeki her uygulamayı tanımaz, seçmeden önce klasörde ne olduğuna bak.
 - Docker kendi komutlarıyla ve yerel soket üzerinden temizlenir. Volume'lara ve `Docker.raw` dosyasına dokunulmaz.
 
 ## Komut satırı

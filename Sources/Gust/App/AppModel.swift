@@ -24,6 +24,13 @@ final class AppModel {
     var bigFolders: [BigFolder]?
     /// Nil until there is an older record to compare with.
     var growth: GrowthReport?
+    /// Paths in the big folders window that may go to the Trash, and the ones ticked there.
+    var trashableFolders: Set<String> = []
+    var selectedFolders: Set<String> = []
+    private(set) var isTrashing = false
+    var trashOutcome: TrashOutcome?
+    /// Full sizes from the last scan of big folders.
+    var folderSizes: [String: Int64] = [:]
     let notifications = Notifications()
     var projectFolders: [String] {
         didSet { UserDefaults.standard.set(projectFolders, forKey: Preferences.projectFolders) }
@@ -50,6 +57,10 @@ final class AppModel {
     @ObservationIgnored private var lastScan = Date.distantPast
     /// Goes up when a scan starts or a sweep begins. Results of an older scan are ignored.
     @ObservationIgnored private var generation = 0
+    /// Goes up when a scan of big folders starts. Results of an older one are ignored.
+    @ObservationIgnored private var folderScan = 0
+    /// Goes up when a move to the Trash starts and when it ends. Sizes measured across either are out of date.
+    @ObservationIgnored private var folderMoves = 0
     @ObservationIgnored private var monitor: Task<Void, Never>?
     @ObservationIgnored private let home = PathGuard.canonical(NSHomeDirectory()) ?? NSHomeDirectory()
 
@@ -134,12 +145,12 @@ final class AppModel {
 
     @discardableResult
     private func measureSizes() async -> SizeRecord {
-        let (home, folders) = (home, projectFolders)
+        let (home, folders, moves) = (home, projectFolders, folderMoves)
         let (record, report) = await Task.detached(priority: .utility) {
             let record = GrowthLog.measure(home: home, projectFolders: folders)
             return (record, GrowthLog.standard.add(record))
         }.value
-        growth = report
+        if moves == folderMoves { growth = report }
         return record
     }
 
@@ -263,7 +274,7 @@ final class AppModel {
 
     func sweep() {
         let targets = selectedItems
-        guard phase == .confirming, let first = targets.first else { return }
+        guard phase == .confirming, !isTrashing, let first = targets.first else { return }
         phase = .sweeping(done: 0, total: targets.count, title: first.title)
         Task {
             let before = Reclaim.freeBytes()
@@ -308,11 +319,11 @@ final class AppModel {
 
     private func autoCleanIfDue() async {
         let defaults = UserDefaults.standard
-        guard defaults.bool(forKey: Preferences.autoClean), phase == .ready, !isScanning,
+        guard defaults.bool(forKey: Preferences.autoClean), phase == .ready, !isScanning, !isTrashing,
               Self.autoCleanIsDue(last: defaults.object(forKey: Preferences.lastAutoClean) as? Date) else { return }
         await refreshStaleScan()
         // The scan takes a while, and the user may have opened Gust or turned this off meanwhile.
-        guard defaults.bool(forKey: Preferences.autoClean), phase == .ready, !isScanning else { return }
+        guard defaults.bool(forKey: Preferences.autoClean), phase == .ready, !isScanning, !isTrashing else { return }
         defaults.set(Date(), forKey: Preferences.lastAutoClean)
         let targets = selectedItems.filter(\.isAutoCleanable)
         guard !targets.isEmpty else { return }
@@ -329,6 +340,7 @@ final class AppModel {
     // MARK: Folders
 
     func addProjectFolder() {
+        guard !isTrashing else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -341,12 +353,58 @@ final class AppModel {
     }
 
     func scanBigFolders() async {
-        guard !showsSampleData else { return }
+        guard !showsSampleData, !isTrashing else { return }
+        folderScan += 1
+        let current = folderScan
         bigFolders = nil
-        let (home, known, folders) = (home, items, projectFolders)
-        let sizes = await measureSizes().sizes.filter { path, _ in !folders.contains { PathGuard.isInside(path, $0) } }
-        bigFolders = await Task.detached {
-            BigFolderScanner(home: home).folders(in: sizes, cleanable: known.isEmpty ? Catalog(home: home).items() : known)
+        selectedFolders = []
+        trashableFolders = []
+        trashOutcome = nil
+        let (home, known, folders, toolPaths) = (home, items, projectFolders, toolPaths)
+        let measured = await measureSizes().sizes
+        // The window may have been closed and opened again, which starts a newer scan.
+        guard current == folderScan else { return }
+        let candidates = Array(measured.keys)
+        let (found, trashable) = await Task.detached {
+            let sizes = measured.filter { path, _ in !folders.contains { PathGuard.isInside(path, $0) } }
+            // The list on screen leaves out hidden items, so the catalog is read too.
+            let cleanable = Catalog(home: home, tools: toolPaths).items() + known
+            let trash = FolderTrash(pathGuard: PathGuard(home: home), projectFolders: folders, cleanable: cleanable)
+            return (BigFolderScanner(home: home).folders(in: sizes, cleanable: known.isEmpty ? cleanable : known),
+                    Set(candidates.filter { trash.approve($0) != nil }))
         }.value
+        guard current == folderScan else { return }
+        folderSizes = measured
+        trashableFolders = trashable
+        bigFolders = found
+    }
+
+    /// Full size of the ticked folders. The list of big folders leaves out what the sweep list covers.
+    var selectedFolderBytes: Int64 { selectedFolders.reduce(0) { $0 + (folderSizes[$1] ?? 0) } }
+
+    func trashSelectedFolders() {
+        let paths = selectedFolders.intersection(trashableFolders).sorted()
+        guard !paths.isEmpty, !isTrashing, !isSweeping, !showsSampleData else { return }
+        isTrashing = true
+        trashOutcome = nil
+        folderMoves += 1
+        let (home, known, folders, toolPaths) = (home, items, projectFolders, toolPaths)
+        Task {
+            // Everything is checked again: apps, project folders and symlinks may have changed since the scan.
+            let outcome = await Task.detached {
+                FolderTrash(pathGuard: PathGuard(home: home), projectFolders: folders,
+                            cleanable: Catalog(home: home, tools: toolPaths).items() + known).move(paths)
+            }.value
+            let moved = Set(outcome.moved)
+            bigFolders?.removeAll { moved.contains($0.path) }
+            growth = growth.map { GrowthReport(days: $0.days, folders: $0.folders.filter { !moved.contains($0.path) }) }
+            trashableFolders.subtract(moved)
+            selectedFolders.subtract(moved)
+            trashOutcome = outcome
+            folderMoves += 1
+            isTrashing = false
+            space = DiskSpace.current()
+            if !moved.isEmpty { scan() }
+        }
     }
 }

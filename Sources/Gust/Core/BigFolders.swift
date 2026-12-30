@@ -7,7 +7,7 @@ struct BigFolder: Identifiable, Equatable, Sendable {
     var id: String { path }
 }
 
-/// Lists large folders that Gust does not clean. Read only.
+/// Lists large folders that Gust does not clean. `FolderTrash` moves the ones the user picks to the Trash.
 struct BigFolderScanner: Sendable {
     let home: String
     var minimum: Int64 = 100_000_000

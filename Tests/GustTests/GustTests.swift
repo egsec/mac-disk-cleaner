@@ -573,6 +573,101 @@ private func fakeTool(_ home: TemporaryHome, _ body: String) throws -> String {
     #expect(Reclaim.parseSnapshots("") == 0)
 }
 
+@Suite struct FolderTrashTests {
+    /// Deletes instead of using the real Trash.
+    private func trash(_ home: TemporaryHome, projects: [String] = [], cleanable: [CleanupItem] = []) -> FolderTrash {
+        FolderTrash(pathGuard: PathGuard(home: home.path), projectFolders: projects, cleanable: cleanable) {
+            try FileManager.default.removeItem(atPath: $0)
+        }
+    }
+
+    @Test func movesKnownFoldersAndRefusesTheRest() throws {
+        let home = try TemporaryHome()
+        let good = ["Library/Application Support/Slack", ".rustup", ".local/share/uv", ".cache/prisma", "Library/Developer/Xcode/Archives"]
+        let bad = ["Library/Application Support", "Library/Application Support/MobileSync", "Library/Application Support/Slack2/inner",
+                   "Library/Application Support/com.apple.x", "Library/Application Support/Claude", "Library/Keychains", "Library/Caches",
+                   "Library/Developer/CoreSimulator/Devices", "Library/Developer/Xcode/UntitledProjects",
+                   "Library/Developer/Xcode/CodingAssistant", "Library/Developer/Xcode/UserData", "Library/pnpm", "Library/Caches/pnpm",
+                   "Library/Caches/ms-playwright", "Library/Caches/JetBrains", ".cache/lm-studio", ".cache/huggingface",
+                   ".ssh", ".claude", ".copilot", ".agents", ".supabase", ".fastlane", ".docker", ".colima", ".lima", ".orbstack",
+                   ".some-new-tool", ".local/share/some-tool", ".local/bin", "Documents/work", "code/app"]
+        for folder in good + bad { try home.file(folder + "/a") }
+        let outcome = trash(home).move((good + bad).map { home.path + "/" + $0 }, openFiles: { [] }, running: { idle })
+        #expect(outcome.moved == good.map { home.path + "/" + $0 })
+        #expect(outcome.failed == bad.map { home.path + "/" + $0 })
+        #expect(outcome.bytes > 0)
+        for folder in good { #expect(!home.exists(folder)) }
+        for folder in bad { #expect(home.exists(folder + "/a"), "\(folder)") }
+    }
+
+    @Test func keepsFoldersInUseAndEverythingWhenProcessesAreUnknown() throws {
+        let home = try TemporaryHome()
+        let open = try home.file(".cache/a/db")
+        for folder in ["b", "bc", "d"] { try home.file(".cache/\(folder)/x") }
+        let paths = ["a", "b", "bc", "d"].map { home.path + "/.cache/" + $0 }
+        #expect(trash(home).move(paths, openFiles: { nil }, running: { idle }).failed == paths)
+        #expect(trash(home).move(paths, openFiles: { [] }, running: { RunningThings(isComplete: false) }).failed == paths)
+        // "bc" is named by a server, which must not hold back "b". "d" is the last word of a command.
+        let running = RunningThings(commandLines: ["node \(paths[2])/server.js", "tool --data \(paths[3])"])
+        let outcome = trash(home).move(paths, openFiles: { [open] }, running: { running })
+        #expect(outcome.inUse == [paths[0], paths[2], paths[3]])
+        #expect(outcome.moved == [paths[1]])
+    }
+
+    @Test func findsOpenFilesBehindALinkedParent() throws {
+        let home = try TemporaryHome()
+        let open = try home.file(".cache/uv/db")
+        try home.file(".local/x")
+        try FileManager.default.createSymbolicLink(atPath: home.path + "/.local/share", withDestinationPath: home.path + "/.cache")
+        let path = home.path + "/.local/share/uv"
+        #expect(trash(home).move([path], openFiles: { [open] }, running: { idle }).inUse == [path])
+        #expect(home.exists(".cache/uv/db"))
+    }
+
+    @Test func refusesLinksAndProjectFolders() throws {
+        let home = try TemporaryHome()
+        try home.file("Documents/work/thesis.txt")
+        try home.file(".cache/project/app/main.swift")
+        let fm = FileManager.default
+        try fm.createSymbolicLink(atPath: home.path + "/.cache/link", withDestinationPath: home.path + "/Documents/work")
+        try fm.createSymbolicLink(atPath: home.path + "/code", withDestinationPath: home.path + "/.cache/project")
+        #expect(trash(home).approve(home.path + "/.cache/link") == nil)
+        #expect(trash(home).approve(home.path + "/.cache/project") != nil)
+        for project in ["/.cache/project", "/.cache/project/app", "/.cache", "/code"] {
+            #expect(trash(home, projects: [home.path + project]).approve(home.path + "/.cache/project") == nil, "\(project)")
+        }
+    }
+
+    @Test func leavesSweepListCachesToTheSweepList() throws {
+        let home = try TemporaryHome()
+        for file in ["Library/Caches/tool/a", ".cache/other/inner/a", "Library/Application Support/Slack/Cache/a"] { try home.file(file) }
+        var slack = cacheItem([home.path + "/Library/Application Support/Slack/Cache"])
+        slack.blockingApps = [BlockingApp(name: "Slack", bundleID: "slack")]
+        let trash = trash(home, cleanable: [cacheItem([home.path + "/Library/Caches/tool", home.path + "/.cache/other/inner"]), slack])
+        #expect(trash.approve(home.path + "/Library/Caches/tool") == nil)
+        #expect(trash.approve(home.path + "/.cache/other") == nil)
+        let app = home.path + "/Library/Application Support/Slack"
+        let open = RunningThings(bundleIDs: ["slack"], commandLines: ["/sbin/launchd"])
+        #expect(trash.move([app], openFiles: { [] }, running: { open }).inUse == [app])
+        #expect(trash.move([app], openFiles: { [] }, running: { idle }).moved == [app])
+    }
+
+    @Test func seesFilesOfOtherProcessesButNotItsOwn() throws {
+        let home = try TemporaryHome()
+        let (own, other) = (try home.file("own"), try home.file("other"))
+        let handle = try #require(FileHandle(forReadingAtPath: own))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["30"]
+        process.standardInput = FileHandle(forReadingAtPath: other)
+        try process.run()
+        defer { process.terminate(); try? handle.close() }
+        let files = try #require(FolderTrash.openFiles())
+        #expect(files.contains(other))
+        #expect(!files.contains(own))
+    }
+}
+
 @Suite struct GrowthTests {
     private let gb: Int64 = 1_000_000_000
     private func record(_ daysAgo: Double, _ sizes: [String: Int64], _ folders: [String] = []) -> SizeRecord {
