@@ -24,6 +24,28 @@ struct PathGuard: Sendable {
         ".cache", ".npm", ".cargo", ".gradle", ".bun", ".local", ".local/share",
     ]
 
+    /// Hidden folders in home that may go to the Trash from the big folders window. All others may hold
+    /// credentials, settings or work, so a tool Gust does not know is refused.
+    private static let trashableHidden = [
+        ".rustup", ".cocoapods", ".thumbnails", ".npm-global", ".nvm", ".pyenv", ".rbenv", ".konan", ".vscode",
+        ".local/share/uv", ".local/share/mise", ".local/share/fnm",
+        "Library/Developer/Xcode/Archives", "Library/Developer/Xcode/Products", "Library/Developer/CoreSimulator/Caches",
+    ]
+    /// Their subfolders may go to the Trash, apart from the ones in `managedElsewhere`.
+    private static let trashableParents = ["Library/Application Support", "Library/Caches", ".cache"]
+    /// Another tool manages these, or they hold personal data, credentials, AI settings or Gust's own records.
+    private static let managedElsewhere = [
+        "MobileSync", "AddressBook", "CallHistoryDB", "CloudDocs", "FileProvider", "iCloud", "Knowledge", "Gust",
+        "Claude", "Claude-3p", "ChatGPT", "OpenAI", "Codex", "Cursor", "Windsurf", "Antigravity", "Copilot", "GitHub Copilot",
+        "LM Studio", "Ollama", "Docker Desktop", "OrbStack", "1Password", "Bitwarden", "KeePassXC",
+        "Google", "Chromium", "Firefox", "BraveSoftware", "Microsoft Edge", "Arc", "Vivaldi", "zen", "JetBrains",
+    ].map { "Library/Application Support/" + $0 } + [
+        // Local History, Deno KV databases, signed-in browser profiles, and a store that node_modules may link into.
+        "Library/Caches/JetBrains", "Library/Caches/Google", "Library/Caches/deno", "Library/Caches/pnpm",
+        "Library/Caches/ms-playwright", "Library/Caches/ms-playwright-go", "Library/Caches/ms-playwright-mcp",
+        ".cache/huggingface", ".cache/lm-studio", ".cache/pnpm",
+    ]
+
     init(home: String, extraRoots: [String] = []) {
         self.home = Self.canonical(home) ?? home
         // /private/tmp is open to every user, so a link or someone else's folder there is ignored.
@@ -77,6 +99,18 @@ struct PathGuard: Sendable {
         let others = Self.sealed.filter { !Worktrees.agentFolders.contains($0) }
         if others.contains(where: { Self.same(relative, $0) || Self.isInside(relative, $0) }) { throw Refusal.protected }
         guard Worktrees.locate(real)?.path == real else { throw Refusal.notAnArtifact }
+    }
+
+    /// Validates a folder picked in the big folders window and returns its path without symlinks.
+    func checkBigFolder(_ path: String) throws -> String {
+        let real = try resolve(path)
+        let relative = try relativeToHome(real)
+        let parent = (relative as NSString).deletingLastPathComponent
+        guard Disk.isDirectory(real), !(relative as NSString).lastPathComponent.lowercased().hasPrefix("com.apple."),
+              !Self.managedElsewhere.contains(where: { Self.same(relative, $0) }),
+              Self.trashableHidden.contains(where: { Self.same(relative, $0) })
+                || Self.trashableParents.contains(where: { Self.same(parent, $0) }) else { throw Refusal.protected }
+        return real
     }
 
     /// Validates the folder of one downloaded AI model.

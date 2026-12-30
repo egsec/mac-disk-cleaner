@@ -22,16 +22,18 @@ Gust is a macOS menu bar app for developers. It shows how much disk space is lef
 - Free space in the menu bar, with a notification when it drops below a limit you set
 - Caches, simulators, Docker images, AI models, agent worktrees and old build folders in one list
 - Items in use are skipped, and Gust tells you which app or process is using them
-- Daily folder sizes, so you can see what grew over the last week
+- Daily folder sizes, so you can see what grew over the last week and move big folders to the Trash
 - A check after each clean of how much space the disk really gained
 - Optional weekly cleaning of plain caches
 - Native SwiftUI with no third-party dependencies
 
 ## Install
 
-You need macOS 15 or later and a Swift 6 toolchain (Xcode 16 or later). There is no prebuilt download yet, so build it from a checkout of this repository:
+You need macOS 15 or later and a Swift 6 toolchain (Xcode 16 or later). There is no prebuilt download yet, so build it from source:
 
 ```bash
+git clone https://github.com/egsec/mac-disk-cleaner.git
+cd mac-disk-cleaner
 ./build.sh
 open dist/Gust.app
 ```
@@ -62,7 +64,7 @@ Caches that tools download or build again are ticked by default. Runtimes, simul
 ## Safety
 
 > [!WARNING]
-> Gust deletes files permanently. They do not go to the Trash.
+> Gust deletes files permanently. They do not go to the Trash, except for folders you tick in the big folders window.
 
 - Nothing is deleted until you confirm. The one exception is weekly cleaning, which is off by default and covers only ticked caches.
 - Before Gust deletes a folder, [`PathGuard`](Sources/Gust/Core/PathGuard.swift) checks its path. It refuses your keychain, `.ssh`, mail, iCloud files and the settings of AI tools, and it does not follow symlinks.
@@ -70,6 +72,7 @@ Caches that tools download or build again are ticked by default. Runtimes, simul
 - If an app or process is using an item, Gust skips it. It checks again right before deleting.
 - A worktree stays if it has uncommitted changes, unpushed commits, files that exist nowhere else (such as `.env`), a lock, a process working in it, or activity in the last 3 days. The rest go through `git worktree remove`, without `--force`.
 - In projects, only known build folders are deleted. The matching project file, such as `package.json`, must be next to them, and git must not track them.
+- Folders in the big folders window may hold app data, so they go to the Trash and the space comes back when you empty it. Folders in use are skipped. You cannot tick project folders, folders another tool manages, or the credential and AI tool folders Gust knows about. Most other hidden folders in your home folder are off limits too, apart from a short list and what is inside `.cache`. Gust does not recognise every app in `Library/Application Support`, so check what a folder holds before you tick it.
 - Docker is cleaned with its own commands over a local socket. Volumes and `Docker.raw` are left alone.
 
 ### When free space grows less than expected

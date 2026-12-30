@@ -39,6 +39,9 @@ enum Snapshot {
         await save(PopoverView(windows: WindowPresenter(model: model)).environment(model), to: "\(folder)/download.png", dark: false)
         model.growth = GrowthReport(days: 7, folders: [FolderGrowth(path: NSHomeDirectory() + "/Library/Application Support/Sample", grown: 12_400_000_000, bytes: 100_000_000_000)])
         model.bigFolders = [BigFolder(path: NSHomeDirectory() + "/Library/Application Support/Sample", bytes: 100_000_000_000, hint: nil)]
+        model.trashableFolders = [NSHomeDirectory() + "/Library/Application Support/Sample"]
+        model.selectedFolders = model.trashableFolders
+        model.folderSizes = [NSHomeDirectory() + "/Library/Application Support/Sample": 100_000_000_000]
         await save(BigFoldersView().frame(width: 560, height: 480).environment(model), to: "\(folder)/folders.png", dark: false)
         await save(WelcomeView {}.environment(model), to: "\(folder)/welcome.png")
         await save(SettingsView().environment(model), to: "\(folder)/settings.png")

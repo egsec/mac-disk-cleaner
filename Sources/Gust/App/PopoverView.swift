@@ -40,7 +40,7 @@ struct PopoverView: View {
                 .buttonStyle(.plain).controlGlass(in: Circle()).disabled(model.isScanning || model.isSweeping)
                 .help(t("Yeniden tara", "Scan again")).accessibilityLabel(t("Yeniden tara", "Scan again"))
                 Menu {
-                    Button(t("Proje klasörü ekle…", "Add project folder…")) { model.addProjectFolder() }.disabled(model.isSweeping)
+                    Button(t("Proje klasörü ekle…", "Add project folder…")) { model.addProjectFolder() }.disabled(model.isSweeping || model.isTrashing)
                     Button(t("Büyük ve büyüyen klasörler", "Big and growing folders")) { windows.show(.bigFolders) }
                     Divider()
                     Button(t("Ayarlar…", "Settings…")) { windows.show(.settings) }.keyboardShortcut(",")
@@ -121,7 +121,7 @@ struct PopoverView: View {
                 HStack(spacing: 8) {
                     Button(t("Vazgeç", "Cancel")) { model.phase = .ready }
                         .buttonStyle(PillStyle(prominent: false)).glassMorph("cancel", in: glass)
-                    Button(t("Sil", "Delete")) { model.sweep() }.buttonStyle(PillStyle(color: .red)).glassMorph("main", in: glass)
+                    Button(t("Sil", "Delete")) { model.sweep() }.buttonStyle(PillStyle(color: .red)).disabled(model.isTrashing).glassMorph("main", in: glass)
                 }
             }
         }
