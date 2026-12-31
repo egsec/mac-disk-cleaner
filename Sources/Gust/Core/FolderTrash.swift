@@ -1,5 +1,14 @@
 import Foundation
 
+/// Track original paths across scans and multiple trips to the Trash.
+struct TrashedFolders: Equatable, Sendable {
+    private var paths: Set<String> = []
+    var isEmpty: Bool { paths.isEmpty }
+    var restored: Set<String> { paths.filter(Disk.isDirectory) }
+    mutating func record(_ moved: Set<String>) { paths.formUnion(moved) }
+    mutating func didScan(_ restored: Set<String>) { paths.subtract(restored) }
+}
+
 struct TrashOutcome: Equatable, Sendable {
     var moved: [String] = []
     var bytes: Int64 = 0

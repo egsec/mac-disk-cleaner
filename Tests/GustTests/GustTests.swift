@@ -581,6 +581,29 @@ private func fakeTool(_ home: TemporaryHome, _ body: String) throws -> String {
         }
     }
 
+    @Test func putBackMakesFolderVisibleAgain() throws {
+        let home = try TemporaryHome()
+        try home.file("Library/Application Support/Example/data")
+        let path = home.path + "/Library/Application Support/Example"
+        let bin = home.path + "/TrashExample"
+        let scanner = BigFolderScanner(home: home.path, minimum: 1)
+        let original = scanner.scan(cleanable: [])
+        #expect(original.map(\.path) == [path])
+        let trash = FolderTrash(pathGuard: PathGuard(home: home.path)) {
+            try FileManager.default.moveItem(atPath: $0, toPath: bin)
+        }
+        var pending = TrashedFolders()
+        pending.record(Set(trash.move([path], openFiles: { [] }, running: { idle }).moved))
+        #expect(scanner.scan(cleanable: []).isEmpty)
+        #expect(pending.restored.isEmpty)
+        try FileManager.default.moveItem(atPath: bin, toPath: path)
+        let restored = pending.restored
+        #expect(restored == [path])
+        #expect(scanner.scan(cleanable: []) == original)
+        pending.didScan(restored)
+        #expect(pending.isEmpty)
+    }
+
     @Test func movesKnownFoldersAndRefusesTheRest() throws {
         let home = try TemporaryHome()
         let good = ["Library/Application Support/Slack", ".rustup", ".local/share/uv", ".cache/prisma", "Library/Developer/Xcode/Archives"]

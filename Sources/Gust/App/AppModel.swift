@@ -29,6 +29,7 @@ final class AppModel {
     var selectedFolders: Set<String> = []
     private(set) var isTrashing = false
     var trashOutcome: TrashOutcome?
+    private(set) var trashedFolders = TrashedFolders()
     /// Full sizes from the last scan of big folders.
     var folderSizes: [String: Int64] = [:]
     let notifications = Notifications()
@@ -352,15 +353,17 @@ final class AppModel {
         scan()
     }
 
-    func scanBigFolders() async {
+    func scanBigFolders(preserveSelection: Bool = false) async {
         guard !showsSampleData, !isTrashing else { return }
         folderScan += 1
         let current = folderScan
+        let previous = preserveSelection ? selectedFolders : []
         bigFolders = nil
         selectedFolders = []
         trashableFolders = []
         trashOutcome = nil
         let (home, known, folders, toolPaths) = (home, items, projectFolders, toolPaths)
+        let restored = trashedFolders.restored
         let measured = await measureSizes().sizes
         // The window may have been closed and opened again, which starts a newer scan.
         guard current == folderScan else { return }
@@ -374,8 +377,10 @@ final class AppModel {
                     Set(candidates.filter { trash.approve($0) != nil }))
         }.value
         guard current == folderScan else { return }
+        trashedFolders.didScan(restored)
         folderSizes = measured
         trashableFolders = trashable
+        selectedFolders = previous.intersection(trashable)
         bigFolders = found
     }
 
@@ -396,6 +401,7 @@ final class AppModel {
                             cleanable: Catalog(home: home, tools: toolPaths).items() + known).move(paths)
             }.value
             let moved = Set(outcome.moved)
+            trashedFolders.record(moved)
             bigFolders?.removeAll { moved.contains($0.path) }
             growth = growth.map { GrowthReport(days: $0.days, folders: $0.folders.filter { !moved.contains($0.path) }) }
             trashableFolders.subtract(moved)

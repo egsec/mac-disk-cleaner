@@ -177,10 +177,29 @@ struct BigFoldersView: View {
         }
         .frame(minWidth: 460, minHeight: 320).tint(.teal)
         .task { await model.scanBigFolders() }
+        // Finder can put folders back while this window stays open.
+        .task(id: model.trashedFolders) {
+            while !model.trashedFolders.isEmpty {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                if !model.isTrashing, model.bigFolders != nil, !isConfirming,
+                   !model.trashedFolders.restored.isEmpty {
+                    await model.scanBigFolders(preserveSelection: true)
+                }
+            }
+        }
     }
 
     private var footer: some View {
         HStack {
+            Button {
+                Task { await model.scanBigFolders() }
+            } label: {
+                Label(t("Yenile", "Refresh"), systemImage: "arrow.clockwise")
+                    .labelStyle(.iconOnly)
+            }
+            .help(t("Klasörleri yeniden ölç", "Measure folders again"))
+            .keyboardShortcut("r")
+            .disabled(model.isTrashing)
             if model.isTrashing {
                 ProgressView().controlSize(.small)
                 Text(t("Taşınıyor…", "Moving…")).foregroundStyle(.secondary)
